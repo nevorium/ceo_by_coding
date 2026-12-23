@@ -4,6 +4,30 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import { Redis } from '@upstash/redis';
+import { derivePasswordKey } from '../utils/passwordKey.js';
+
+/** Harus sama dengan constraint di supabase/migrations. */
+const USERNAME_PATTERN = /^[a-z0-9_]{3,20}$/;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MIN_PASSWORD_LENGTH = 8;
+
+const AUTH_ERROR_MESSAGES = {
+  invalid_credentials: 'Email/username atau password salah.',
+  email_not_confirmed: 'Email belum dikonfirmasi. Cek inbox kamu dulu.',
+  user_already_exists: 'Email sudah terdaftar. Silakan login.',
+  email_exists: 'Email sudah terdaftar. Silakan login.',
+  over_request_rate_limit: 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.',
+  over_email_send_rate_limit: 'Terlalu banyak email terkirim. Tunggu sebentar lalu coba lagi.',
+  // SMTP bawaan Supabase hanya mengirim ke anggota tim project.
+  email_address_not_authorized: 'Supabase tidak bisa kirim email ke alamat ini. Matikan "Confirm email" atau pasang SMTP sendiri.',
+  unexpected_failure: 'Server gagal memproses. Kalau sedang daftar, username mungkin sudah dipakai.',
+  PGRST202: 'Database belum disiapkan: jalankan SQL di folder supabase/migrations.',
+};
+
+/** Pesan error auth yang bisa dibaca pemain. */
+export function authErrorMessage(error) {
+  return AUTH_ERROR_MESSAGES[error?.code] || error?.message || 'Terjadi kesalahan.';
+}
 
 export default class CloudSaveSystem {
   constructor() {
@@ -71,31 +95,58 @@ export default class CloudSaveSystem {
     return user;
   }
 
-  /** Sign up using username or email and password */
-  async signUp(identifier, password) {
+  /**
+   * Daftar akun baru dengan email, username, dan password.
+   * `data.session` kosong berarti Supabase masih menunggu konfirmasi email.
+   */
+  async signUp({ email, username, password }) {
     if (!this.supabase) throw new Error('Cloud Save is not configured.');
-    
-    // Support username-only login by mapping to placeholder domain email
-    const email = identifier.includes('@') ? identifier : `${identifier}@droneharvest.com`;
-    const { data, error } = await this.supabase.auth.signUp({
-      email,
-      password,
-    });
 
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanUsername = username.trim().toLowerCase();
+    if (!EMAIL_PATTERN.test(cleanEmail)) {
+      throw new Error('Masukkan alamat email yang valid.');
+    }
+    if (!USERNAME_PATTERN.test(cleanUsername)) {
+      throw new Error('Username 3–20 karakter: huruf, angka, atau garis bawah (_).');
+    }
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      throw new Error(`Password minimal ${MIN_PASSWORD_LENGTH} karakter.`);
+    }
+
+    const { data: available, error: lookupError } = await this.supabase
+      .rpc('is_username_available', { p_username: cleanUsername });
+    if (lookupError) throw lookupError;
+    if (!available) throw new Error('Username sudah dipakai, pilih yang lain.');
+
+    const { data, error } = await this.supabase.auth.signUp({
+      email: cleanEmail,
+      password: await derivePasswordKey(password),
+      options: { data: { username: cleanUsername } },
+    });
     if (error) throw error;
+    // Kalau "Confirm email" aktif, email yang sudah terdaftar dibalas user tanpa identities.
+    if (data.user?.identities?.length === 0) throw new Error('Email sudah terdaftar. Silakan login.');
     return data;
   }
 
-  /** Sign in using username or email and password */
+  /** Login dengan email ATAU username, plus password. */
   async signIn(identifier, password) {
     if (!this.supabase) throw new Error('Cloud Save is not configured.');
 
-    const email = identifier.includes('@') ? identifier : `${identifier}@droneharvest.com`;
-    const { data, error } = await this.supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
+    let email = identifier.trim().toLowerCase();
+    const passwordKey = await derivePasswordKey(password);
 
+    if (!email.includes('@')) {
+      // Server hanya membalas email kalau password cocok.
+      const { data, error } = await this.supabase
+        .rpc('email_for_username_login', { p_username: email, p_password_key: passwordKey });
+      if (error) throw error;
+      if (!data) throw Object.assign(new Error('Invalid login credentials'), { code: 'invalid_credentials' });
+      email = data;
+    }
+
+    const { data, error } = await this.supabase.auth.signInWithPassword({ email, password: passwordKey });
     if (error) throw error;
     return data;
   }
