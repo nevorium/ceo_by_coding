@@ -15,6 +15,7 @@ self.MonacoEnvironment = {
 
 import { ITEM_METADATA } from '../data/items.js';
 import { fillColorCSS } from '../utils/fillColor.js';
+import { authErrorMessage } from '../systems/CloudSaveSystem.js';
 
 
 export class EditorBridge {
@@ -1166,59 +1167,12 @@ export class EditorBridge {
 
     if (warningEl) warningEl.style.display = 'none';
 
-    const btnLogin = document.getElementById('btn-login');
-    const btnSignup = document.getElementById('btn-signup');
     const btnLoginGoogle = document.getElementById('btn-login-google');
     const btnBackup = document.getElementById('btn-cloud-backup');
     const btnRestore = document.getElementById('btn-cloud-restore');
     const btnLogout = document.getElementById('btn-logout');
 
-    const inputIdent = document.getElementById('auth-email-username');
-    const inputPass = document.getElementById('auth-password');
-
-    if (btnLogin) {
-      btnLogin.addEventListener('click', async () => {
-        const ident = inputIdent?.value.trim();
-        const pass = inputPass?.value;
-        if (!ident || !pass) {
-          this.consoleManager.addLine(' Username/Email and Password are required.', 'warn');
-          return;
-        }
-        try {
-          this.consoleManager.addLine(' Logging in...', 'info');
-          const data = await cloud.signIn(ident, pass);
-          this.consoleManager.addLine(`✓ Logged in as ${data.user.email}`, 'info');
-        } catch (err) {
-          this.consoleManager.addLine(`✗ Login failed: ${err.message}`, 'error');
-        }
-      });
-    }
-
-    if (btnSignup) {
-      btnSignup.addEventListener('click', async () => {
-        const ident = inputIdent?.value.trim();
-        const pass = inputPass?.value;
-        if (!ident || !pass) {
-          this.consoleManager.addLine(' Username/Email and Password are required.', 'warn');
-          return;
-        }
-        if (pass.length < 6) {
-          this.consoleManager.addLine(' Password must be at least 6 characters.', 'warn');
-          return;
-        }
-        try {
-          this.consoleManager.addLine(' Registering account...', 'info');
-          const data = await cloud.signUp(ident, pass);
-          if (data.user?.identities?.length === 0) {
-            this.consoleManager.addLine(` Account already exists or email needs verification.`, 'warn');
-          } else {
-            this.consoleManager.addLine(`✓ Account created! Logged in as ${data.user?.email || ident}`, 'info');
-          }
-        } catch (err) {
-          this.consoleManager.addLine(`✗ Registration failed: ${err.message}`, 'error');
-        }
-      });
-    }
+    this._setupAuthForm(cloud);
 
     if (btnLoginGoogle) {
       btnLoginGoogle.addEventListener('click', async () => {
@@ -1256,7 +1210,8 @@ export class EditorBridge {
             return;
           }
           let saveData = null;
-          if (save.profile_data && save.profile_data.version === 1) {
+          // Versi 1 dan 2 adalah save lengkap (compileSaveData() menulis versi 2).
+          if (save.profile_data?.version === 1 || save.profile_data?.version === 2) {
             saveData = save.profile_data;
             if (save.scripts_data) {
               saveData.scripts = save.scripts_data;
@@ -1325,6 +1280,75 @@ export class EditorBridge {
     });
   }
 
+  /** Form Login (email/username + password) dan Daftar (email + username + password). */
+  _setupAuthForm(cloud) {
+    const form = document.getElementById('auth-form');
+    if (!form) return;
+
+    const inputEmail = document.getElementById('auth-email');
+    const inputUsername = document.getElementById('auth-username');
+    const inputIdent = document.getElementById('auth-email-username');
+    const inputPass = document.getElementById('auth-password');
+    const btnSubmit = document.getElementById('btn-auth-submit');
+    const modeButtons = document.querySelectorAll('[data-auth-mode]');
+    let mode = 'login';
+
+    const setMode = (next) => {
+      mode = next;
+      form.querySelectorAll('[data-auth-only]').forEach((el) => { el.hidden = el.dataset.authOnly !== mode; });
+      modeButtons.forEach((btn) => btn.setAttribute('aria-pressed', String(btn.dataset.authMode === mode)));
+      btnSubmit.textContent = mode === 'login' ? 'Login' : 'Daftar';
+      inputPass.autocomplete = mode === 'login' ? 'current-password' : 'new-password';
+      inputPass.value = '';
+      this._setAuthMessage('');
+    };
+    modeButtons.forEach((btn) => btn.addEventListener('click', () => setMode(btn.dataset.authMode)));
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const isSignup = mode === 'signup';
+      const identifier = inputIdent.value.trim();
+      const email = inputEmail.value.trim();
+      const username = inputUsername.value.trim();
+      const password = inputPass.value;
+
+      if (!password || (isSignup ? !email || !username : !identifier)) {
+        this._setAuthMessage(isSignup ? 'Isi email, username, dan password.' : 'Isi email/username dan password.');
+        return;
+      }
+
+      btnSubmit.disabled = true;
+      this._setAuthMessage('Memproses...', 'success');
+      try {
+        const data = isSignup
+          ? await cloud.signUp({ email, username, password })
+          : await cloud.signIn(identifier, password);
+
+        if (data.session) {
+          setMode('login');
+          this.consoleManager.addLine(`✓ ${isSignup ? 'Akun dibuat, ' : ''}Logged in as ${data.user.email}`, 'info');
+        } else {
+          setMode('login');
+          inputIdent.value = email;
+          this._setAuthMessage('Akun dibuat! Cek email untuk konfirmasi, lalu login.', 'success');
+        }
+      } catch (err) {
+        const message = authErrorMessage(err);
+        this._setAuthMessage(message);
+        this.consoleManager.addLine(`✗ ${isSignup ? 'Daftar' : 'Login'} gagal: ${message}`, 'error');
+      } finally {
+        btnSubmit.disabled = false;
+      }
+    });
+  }
+
+  _setAuthMessage(text, tone = 'error') {
+    const el = document.getElementById('auth-message');
+    if (!el) return;
+    el.textContent = text;
+    el.dataset.tone = tone;
+  }
+
   _updateCloudUI(user) {
     const loggedOutEl = document.getElementById('sync-logged-out');
     const loggedInEl = document.getElementById('sync-logged-in');
@@ -1334,10 +1358,7 @@ export class EditorBridge {
       if (loggedOutEl) loggedOutEl.style.display = 'none';
       if (loggedInEl) loggedInEl.style.display = 'flex';
       if (userEmailEl) {
-        const email = user.email || '';
-        userEmailEl.textContent = email.endsWith('@droneharvest.com') 
-          ? email.split('@')[0] 
-          : email;
+        userEmailEl.textContent = [user.user_metadata?.username, user.email].filter(Boolean).join(' · ');
       }
     } else {
       if (loggedOutEl) loggedOutEl.style.display = 'flex';

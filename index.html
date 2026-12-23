@@ -484,6 +484,23 @@
       transform: translateY(-1px);
     }
 
+    .auth-modes { display: flex; gap: 8px; }
+    .auth-mode {
+      flex: 1;
+      padding: 6px;
+      background: transparent;
+      border: 1px solid #42535b;
+      border-radius: 6px;
+      color: #93a7a1;
+      font-size: 11px;
+    }
+    .auth-mode[aria-pressed="true"] { border-color: #63d8d1; color: #63d8d1; }
+    .auth-form { display: flex; flex-direction: column; gap: 8px; }
+    .auth-form .profile-name-input { width: 100%; box-sizing: border-box; }
+    #auth-message { font-size: 11px; line-height: 1.5; color: #e9bf62; }
+    #auth-message:empty { display: none; }
+    #auth-message[data-tone="success"] { color: #63d8d1; }
+
     .profile-stats {
       display: flex;
       justify-content: space-between;
@@ -1599,13 +1616,18 @@
         <!-- Logged Out View -->
         <div id="sync-logged-out" style="display: flex; flex-direction: column; gap: 8px;">
           <div style="font-size: 11px; color: #93a7a1;">Sync your farm progression & scripts online.</div>
-          <input type="text" id="auth-email-username" class="profile-name-input" placeholder="Username or Email" style="width: 100%;">
-          <input type="password" id="auth-password" class="profile-name-input" placeholder="Password" style="width: 100%;">
-          
-          <div style="display: flex; gap: 8px; margin-top: 4px;">
-            <button id="btn-login" class="btn-profile-save" style="flex: 1;">Login</button>
-            <button id="btn-signup" class="btn-profile-save" style="flex: 1; background: transparent; border: 1px solid #9b794e; color: #9b794e;">Sign Up</button>
+          <div class="auth-modes">
+            <button type="button" class="auth-mode" data-auth-mode="login" aria-pressed="true">Login</button>
+            <button type="button" class="auth-mode" data-auth-mode="signup" aria-pressed="false">Daftar</button>
           </div>
+          <form id="auth-form" class="auth-form" novalidate>
+            <input type="email" id="auth-email" class="profile-name-input" placeholder="Email" aria-label="Email" autocomplete="email" autocapitalize="none" spellcheck="false" data-auth-only="signup" hidden>
+            <input type="text" id="auth-username" class="profile-name-input" placeholder="Username" aria-label="Username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20" data-auth-only="signup" hidden>
+            <input type="text" id="auth-email-username" class="profile-name-input" placeholder="Email atau Username" aria-label="Email atau Username" autocomplete="username" autocapitalize="none" spellcheck="false" data-auth-only="login">
+            <input type="password" id="auth-password" class="profile-name-input" placeholder="Password" aria-label="Password" autocomplete="current-password">
+            <button type="submit" id="btn-auth-submit" class="btn-profile-save">Login</button>
+            <div id="auth-message" role="status" aria-live="polite"></div>
+          </form>
           <button id="btn-login-google" class="btn-profile-save" style="width: 100%; background: #63d8d1; border: none; margin-top: 4px; color: white;">Login with Google</button>
         </div>
 

@@ -1243,9 +1243,17 @@ export class GameScene extends Phaser.Scene {
         this.hud.showMessage('Select a seed in your hotbar to plant.', 1500);
       }
     } else if (tile.isTilled) {
-      this._doWater(x, y, tile);
-    } else {
+      // Lahan hanya berubah kalau alatnya sedang dipegang (slot hotbar aktif).
+      // Tangan kosong atau item lain tidak boleh menyiram / membajak.
+      if (this.hotbar.getActiveItem() === 'watering_can') {
+        this._doWater(x, y, tile);
+      } else {
+        this.hud.showMessage('Pegang Penyiram dulu untuk menyiram tanah ini.', 1500);
+      }
+    } else if (this.hotbar.getActiveItem() === 'plow') {
       this._doTill(x, y, tile);
+    } else {
+      this.hud.showMessage('Pegang Cangkul dulu untuk membajak tanah.', 1500);
     }
   }
 
