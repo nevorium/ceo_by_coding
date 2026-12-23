@@ -1210,7 +1210,8 @@ export class EditorBridge {
             return;
           }
           let saveData = null;
-          if (save.profile_data && save.profile_data.version === 1) {
+          // Versi 1 dan 2 adalah save lengkap (compileSaveData() menulis versi 2).
+          if (save.profile_data?.version === 1 || save.profile_data?.version === 2) {
             saveData = save.profile_data;
             if (save.scripts_data) {
               saveData.scripts = save.scripts_data;
